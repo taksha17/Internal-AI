@@ -93,6 +93,7 @@ Change the rule in its own file, never around it.
 | What a directory may provision | `services/scim.py` (`PROVISIONABLE_ROLES`, the group mapping) | a token and a mapped group, never an unmapped one; the same session and token revocation `set_disabled` performs |
 | Every agent action | `internal_ai/agent.py`, `internal_ai/tools.py`, `agentic.py` | capability check plus an audit event |
 | Task states | `internal_ai/store.py:ALLOWED_TRANSITIONS` | the map entry is the specification |
+| Units of work | `internal_ai/services/cases.py`, `store.py:ALLOWED_CASE_TRANSITIONS` | a case carries the clock from arrival to delivery; the drafter cannot deliver their own, a decision needs a reason, and a foreign tenant is refused rather than emptied |
 | Spend | `internal_ai/budget.py` | every new spend path calls `record_spend` or `check`; bypassing it is a bug |
 | Datasets | `internal_ai/data/` | released versions are immutable; a change is a new version with a new hash and lineage entry. JSONL and Parquet shards of one version share the canonical content hash in `data/shards.py`. The version carries the groups its records named, and retrieval will not admit a group the version does not |
 | Connectors | `internal_ai/data/connectors.py` | a record arrives with its ACL, or the source is refused; a remote that cannot report one is refused |

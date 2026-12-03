@@ -300,6 +300,11 @@ you only want the data and training stages.
 - **Serving.** Authenticated inference and permission-aware retrieval over an
   OpenAI-compatible surface (`/v1/chat/completions`, `/v1/embed`, `/v1/answer`),
   per-user rate limits, and rollback.
+- **Units of work.** A case is the thing a client bought — a claim, a return, a
+  matter, a study — with the clock from arrival to delivery, a reviewer who is
+  not the drafter, and a reason on every client decision. `/console/cases` shows
+  cycle time, throughput, first-pass acceptance and the queue; finance reads the
+  cost without reading the client's file.
 - **Adaptation.** For companies that decide an existing open base is acceptable,
   an adapter over one pinned base, recorded on every model card by repo,
   revision and licence. Two trainers exist: a streamed rank-8 correction
