@@ -20,6 +20,10 @@ from internal_ai.domain import (
     AuditEvent,
     BudgetLimit,
     BudgetScope,
+    Case,
+    CaseEvent,
+    CaseKind,
+    CaseState,
     DatasetVersion,
     EvalReport,
     EvalSet,
@@ -56,6 +60,18 @@ ALLOWED_TRANSITIONS: dict[TaskState, frozenset[TaskState]] = {
     ),
     TaskState.ACCEPTED: frozenset(),
     TaskState.REJECTED: frozenset(),
+}
+
+ALLOWED_CASE_TRANSITIONS: dict[CaseState, frozenset[CaseState]] = {
+    # A case cannot be delivered from where it started: a draft exists first, and
+    # a review exists before a delivery, so an empty answer cannot skip the work.
+    CaseState.RECEIVED: frozenset({CaseState.DRAFTED, CaseState.WITHDRAWN}),
+    CaseState.DRAFTED: frozenset({CaseState.IN_REVIEW, CaseState.WITHDRAWN}),
+    CaseState.IN_REVIEW: frozenset({CaseState.DELIVERED, CaseState.DRAFTED, CaseState.WITHDRAWN}),
+    CaseState.DELIVERED: frozenset({CaseState.ACCEPTED, CaseState.REJECTED}),
+    CaseState.ACCEPTED: frozenset(),
+    CaseState.REJECTED: frozenset(),
+    CaseState.WITHDRAWN: frozenset(),
 }
 
 
@@ -326,6 +342,219 @@ class Store:
             )
             for row in rows
         ]
+
+    # ------------------------------------------------------------- cases
+
+    def create_case(self, case: Case) -> Case:
+        self.conn.execute(
+            "INSERT INTO cases (id, kind, client, title, subject_ref, tenant, state, owner,"
+            " reviewer, sla_due_at, model_id, prompt_id, dataset_versions, cost_usd, returns,"
+            " created_at, updated_at, delivered_at, decided_at, metadata)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                case.id,
+                str(case.kind),
+                case.client,
+                case.title,
+                case.subject_ref,
+                case.tenant,
+                str(case.state),
+                case.owner,
+                case.reviewer,
+                case.sla_due_at,
+                case.model_id,
+                case.prompt_id,
+                _json(case.dataset_versions),
+                case.cost_usd,
+                case.returns,
+                case.created_at,
+                case.updated_at,
+                case.delivered_at,
+                case.decided_at,
+                _json(case.metadata),
+            ),
+        )
+        return case
+
+    def update_case(self, case: Case) -> Case:
+        case.updated_at = now_iso()
+        self.conn.execute(
+            "UPDATE cases SET kind=?, client=?, title=?, subject_ref=?, tenant=?, state=?,"
+            " owner=?, reviewer=?, sla_due_at=?, model_id=?, prompt_id=?, dataset_versions=?,"
+            " cost_usd=?, returns=?, created_at=?, updated_at=?, delivered_at=?, decided_at=?,"
+            " metadata=? WHERE id=?",
+            (
+                str(case.kind),
+                case.client,
+                case.title,
+                case.subject_ref,
+                case.tenant,
+                str(case.state),
+                case.owner,
+                case.reviewer,
+                case.sla_due_at,
+                case.model_id,
+                case.prompt_id,
+                _json(case.dataset_versions),
+                case.cost_usd,
+                case.returns,
+                case.created_at,
+                case.updated_at,
+                case.delivered_at,
+                case.decided_at,
+                _json(case.metadata),
+                case.id,
+            ),
+        )
+        return case
+
+    def get_case(self, case_id: str) -> Case | None:
+        row = self.conn.execute("SELECT * FROM cases WHERE id = ?", (case_id,)).fetchone()
+        return self._case(row) if row is not None else None
+
+    def list_cases(
+        self,
+        *,
+        state: str = "",
+        client: str = "",
+        owner: str = "",
+        limit: int = 200,
+    ) -> list[Case]:
+        clauses: list[str] = []
+        values: list[Any] = []
+        if state:
+            clauses.append("state = ?")
+            values.append(state)
+        if client:
+            clauses.append("client = ?")
+            values.append(client)
+        if owner:
+            clauses.append("owner = ?")
+            values.append(owner)
+        where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+        rows = self.conn.execute(
+            f"SELECT * FROM cases{where} ORDER BY created_at DESC,"
+            f" {self.conn.insertion_order} DESC LIMIT ?",
+            (*values, max(1, limit)),
+        ).fetchall()
+        return [self._case(row) for row in rows]
+
+    def set_case_state(
+        self,
+        case: Case,
+        new_state: CaseState,
+        actor: str,
+        actor_kind: str = "human",
+        note: str = "",
+        metadata: dict[str, Any] | None = None,
+    ) -> Case:
+        target = CaseState(new_state)
+        current = CaseState(case.state)
+        if target != current and target not in ALLOWED_CASE_TRANSITIONS[current]:
+            raise TransitionError(f"illegal transition {current} -> {target} for case {case.id}")
+        stamp = now_iso()
+        if target == CaseState.DELIVERED and not case.delivered_at:
+            case.delivered_at = stamp
+        if target in (CaseState.ACCEPTED, CaseState.REJECTED):
+            case.decided_at = stamp
+        if current == CaseState.IN_REVIEW and target == CaseState.DRAFTED:
+            # A returned draft is the other half of first-pass acceptance: a case
+            # that came back once did not pass review the first time.
+            case.returns += 1
+        case.state = target
+        case.updated_at = stamp
+        self.update_case(case)
+        self.record_case_event(case, str(current), str(target), actor, actor_kind, note, metadata)
+        return case
+
+    def record_case_event(
+        self,
+        case: Case,
+        from_state: str | None,
+        to_state: str,
+        actor: str,
+        actor_kind: str,
+        note: str = "",
+        metadata: dict[str, Any] | None = None,
+    ) -> CaseEvent:
+        event = CaseEvent(
+            id=new_id("cev"),
+            case_id=case.id,
+            from_state=from_state,
+            to_state=to_state,
+            actor=actor,
+            actor_kind=actor_kind,
+            note=note,
+            created_at=now_iso(),
+            metadata=metadata or {},
+        )
+        self.conn.execute(
+            "INSERT INTO case_events (id, case_id, from_state, to_state, actor, actor_kind,"
+            " note, created_at, metadata) VALUES (?,?,?,?,?,?,?,?,?)",
+            (
+                event.id,
+                event.case_id,
+                event.from_state,
+                event.to_state,
+                event.actor,
+                event.actor_kind,
+                event.note,
+                event.created_at,
+                _json(event.metadata),
+            ),
+        )
+        return event
+
+    @staticmethod
+    def allowed_case_states(case: Case) -> frozenset[CaseState]:
+        """Where this case may go next. The map above is the specification."""
+        return ALLOWED_CASE_TRANSITIONS[CaseState(case.state)]
+
+    def case_events(self, case_id: str) -> list[CaseEvent]:
+        rows = self.conn.execute(
+            "SELECT * FROM case_events WHERE case_id = ? "
+            f"ORDER BY created_at ASC, {self.conn.insertion_order} ASC",
+            (case_id,),
+        ).fetchall()
+        return [
+            CaseEvent(
+                id=row["id"],
+                case_id=row["case_id"],
+                from_state=row["from_state"],
+                to_state=row["to_state"],
+                actor=row["actor"],
+                actor_kind=row["actor_kind"],
+                note=row["note"],
+                created_at=row["created_at"],
+                metadata=_loads(row["metadata"], {}),
+            )
+            for row in rows
+        ]
+
+    @staticmethod
+    def _case(row: Any) -> Case:
+        return Case(
+            id=row["id"],
+            kind=CaseKind(row["kind"]),
+            client=row["client"],
+            title=row["title"],
+            subject_ref=row["subject_ref"],
+            tenant=str(row["tenant"]),
+            state=CaseState(row["state"]),
+            owner=row["owner"],
+            reviewer=row["reviewer"],
+            sla_due_at=row["sla_due_at"],
+            model_id=row["model_id"],
+            prompt_id=row["prompt_id"],
+            dataset_versions=_loads(row["dataset_versions"], []),
+            cost_usd=float(row["cost_usd"]),
+            returns=int(row["returns"]),
+            created_at=row["created_at"],
+            updated_at=row["updated_at"],
+            delivered_at=row["delivered_at"],
+            decided_at=row["decided_at"],
+            metadata=_loads(row["metadata"], {}),
+        )
 
     @staticmethod
     def _row_to_task(row: sqlite3.Row) -> Task:

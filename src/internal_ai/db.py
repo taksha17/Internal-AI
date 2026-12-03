@@ -64,6 +64,44 @@ CREATE TABLE IF NOT EXISTS task_events (
 );
 CREATE INDEX IF NOT EXISTS idx_task_events_task ON task_events(task_id);
 
+CREATE TABLE IF NOT EXISTS cases (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    client TEXT NOT NULL,
+    title TEXT NOT NULL DEFAULT '',
+    subject_ref TEXT NOT NULL DEFAULT '',
+    tenant TEXT NOT NULL DEFAULT 'default',
+    state TEXT NOT NULL,
+    owner TEXT NOT NULL DEFAULT '',
+    reviewer TEXT NOT NULL DEFAULT '',
+    sla_due_at TEXT NOT NULL DEFAULT '',
+    model_id TEXT NOT NULL DEFAULT '',
+    prompt_id TEXT NOT NULL DEFAULT '',
+    dataset_versions TEXT NOT NULL DEFAULT '[]',
+    cost_usd REAL NOT NULL DEFAULT 0,
+    returns INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    delivered_at TEXT NOT NULL DEFAULT '',
+    decided_at TEXT NOT NULL DEFAULT '',
+    metadata TEXT NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS idx_cases_state ON cases(state);
+CREATE INDEX IF NOT EXISTS idx_cases_client ON cases(client);
+
+CREATE TABLE IF NOT EXISTS case_events (
+    id TEXT PRIMARY KEY,
+    case_id TEXT NOT NULL REFERENCES cases(id),
+    from_state TEXT,
+    to_state TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    actor_kind TEXT NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    metadata TEXT NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS idx_case_events_case ON case_events(case_id);
+
 CREATE TABLE IF NOT EXISTS gates (
     id TEXT PRIMARY KEY,
     gate_type TEXT NOT NULL,
