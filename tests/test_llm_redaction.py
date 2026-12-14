@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import httpx
 
-from internal_ai.llm import AnthropicAdapter, redact_for_external
+from internal_ai.llm import DEFAULT_MODEL, AnthropicAdapter, redact_for_external
 
 
 def test_redaction_labels_each_hit() -> None:
@@ -57,7 +57,7 @@ def test_the_wire_payload_is_redacted(monkeypatch) -> None:  # type: ignore[no-u
 
     monkeypatch.setenv("INTERNAL_AI_OFFLINE", "0")
     monkeypatch.setattr(httpx, "Client", FakeClient)
-    adapter = AnthropicAdapter(model="x", api_key="test-key")
+    adapter = AnthropicAdapter(model=DEFAULT_MODEL, api_key="test-key")
     adapter.complete("debug this: password = 's3cret-value-here' from ticket 7")
 
     body = sent["messages"][0]["content"]

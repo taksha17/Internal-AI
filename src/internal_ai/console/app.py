@@ -36,7 +36,7 @@ from internal_ai.console import find as finder
 from internal_ai.console import inbox, lists
 from internal_ai.context import Platform
 from internal_ai.data.suggest import suggest_model_types
-from internal_ai.domain import GateStatus, GateType, TaskState
+from internal_ai.domain import CaseKind, CaseState, GateStatus, GateType, TaskState
 from internal_ai.engine import PlanError
 from internal_ai.evals import advice
 from internal_ai.gates import GATE_CATALOG, GateError
@@ -47,6 +47,8 @@ from internal_ai.services import (
     artifacts_view,
     audit_head,
     build,
+    case_metrics,
+    cases,
     compute_advice,
     conversions,
     governance,
@@ -123,6 +125,7 @@ NAV = [
     ("Web fetch", "/console/web"),
     ("Audit log", "/console/audit"),
     ("Inbox", "/console/inbox"),
+    ("Cases", "/console/cases"),
     ("Failed answers", "/console/traces"),
     ("Data", "/console/sources"),
     ("Models", "/console/models"),
@@ -833,6 +836,95 @@ def mount_console(
                 if saved.complete
                 else "brief saved; still missing " + ", ".join(saved.missing)
             ),
+        )
+
+    # ------------------------------------------------------------ cases
+
+    @app.get("/console/cases", include_in_schema=False)
+    def cases_page(request: Request) -> Response:
+        ctx = context(request)
+        state = request.query_params.get("state", "")
+        try:
+            rows = cases.list_cases(ctx.platform, ctx.actor, state=state)
+        except PermissionDenied as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        metrics = (
+            case_metrics.case_metrics(ctx.platform, ctx.actor)
+            if allowed(ctx.actor, Action.VIEW_CASE_METRICS)
+            else None
+        )
+        return render(
+            ctx,
+            "cases.html",
+            items=rows,
+            metrics=metrics,
+            kinds=[str(kind) for kind in CaseKind],
+            states=[str(state) for state in CaseState],
+            selected_state=state,
+        )
+
+    @app.post("/console/cases", include_in_schema=False)
+    async def case_open(request: Request) -> Response:
+        ctx = context(request)
+        form = await posted(ctx)
+        return await act(
+            ctx,
+            "/console/cases",
+            lambda: cases.open_case(
+                ctx.platform,
+                ctx.actor,
+                kind=form.get("kind", ""),
+                client=form.get("client", ""),
+                title=form.get("title", ""),
+                subject_ref=form.get("subject_ref", ""),
+                owner=form.get("owner", ""),
+                sla_due_at=form.get("sla_due_at", ""),
+            ),
+            lambda case: f"opened {case.id} for {case.client}",
+            lambda case: f"/console/cases/{case.id}",
+        )
+
+    @app.get("/console/cases/{case_id}", include_in_schema=False)
+    def case_page(request: Request, case_id: str) -> Response:
+        ctx = context(request)
+        try:
+            detail = cases.case_detail(ctx.platform, ctx.actor, case_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except (PermissionDenied, ValueError) as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        return render(
+            ctx,
+            "case.html",
+            item=detail["case"],
+            events=detail["events"],
+            next_states=detail["next_states"],
+        )
+
+    @app.post("/console/cases/{case_id}/advance", include_in_schema=False)
+    async def case_advance(request: Request, case_id: str) -> Response:
+        ctx = context(request)
+        form = await posted(ctx)
+        return await act(
+            ctx,
+            f"/console/cases/{case_id}",
+            lambda: cases.advance_case(
+                ctx.platform, ctx.actor, case_id, form.get("target", ""), form.get("note", "")
+            ),
+            lambda case: f"{case.id} is {case.state}",
+        )
+
+    @app.post("/console/cases/{case_id}/reviewer", include_in_schema=False)
+    async def case_reviewer(request: Request, case_id: str) -> Response:
+        ctx = context(request)
+        form = await posted(ctx)
+        return await act(
+            ctx,
+            f"/console/cases/{case_id}",
+            lambda: cases.assign_reviewer(
+                ctx.platform, ctx.actor, case_id, form.get("reviewer", "")
+            ),
+            lambda case: f"{case.id} is reviewed by {case.reviewer}",
         )
 
     @app.get("/console/inbox", include_in_schema=False)

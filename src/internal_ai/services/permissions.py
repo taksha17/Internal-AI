@@ -57,6 +57,12 @@ class Action(StrEnum):
     AUDIT_DATASET = "audit_dataset"
     CLOSE_BUDGET_PERIOD = "close_budget_period"
     EXPORT_SPEND = "export_spend"
+    OPEN_CASE = "open_case"
+    ASSIGN_CASE_REVIEWER = "assign_case_reviewer"
+    ADVANCE_CASE = "advance_case"
+    VIEW_CASES = "view_cases"
+    VIEW_CASE_COSTS = "view_case_costs"
+    VIEW_CASE_METRICS = "view_case_metrics"
 
 
 ANYONE: frozenset[str] = frozenset()
@@ -102,6 +108,15 @@ ACTION_ROLES: dict[Action, frozenset[str]] = {
     Action.EXPORT_SPEND: frozenset({"program_lead", "compliance"}),
     Action.MANAGE_PEOPLE: frozenset({"program_lead", "engineering_manager"}),
     Action.VIEW_TRACES: frozenset({"ml_lead", "program_lead", "compliance", "domain_expert"}),
+    # A case is the client's unit of work. Taking one in and moving it forward is
+    # the service team's job; cost and aggregate numbers are read wider, because
+    # finance has to price the work without reading the client's file.
+    Action.OPEN_CASE: frozenset({"program_lead", "domain_expert"}),
+    Action.ASSIGN_CASE_REVIEWER: frozenset({"program_lead", "engineering_manager"}),
+    Action.ADVANCE_CASE: frozenset({"domain_expert", "program_lead", "compliance"}),
+    Action.VIEW_CASES: frozenset({"program_lead", "domain_expert", "compliance", "ml_lead"}),
+    Action.VIEW_CASE_COSTS: frozenset({"finance", "program_lead", "compliance"}),
+    Action.VIEW_CASE_METRICS: frozenset({"program_lead", "finance", "compliance", "ml_lead"}),
 }
 
 

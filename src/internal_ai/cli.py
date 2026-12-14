@@ -1000,17 +1000,96 @@ def cmd_preference_train(args: argparse.Namespace) -> int:
 
 def cmd_serve_report(args: argparse.Namespace) -> int:
     with Platform.create(root=args.root, llm_kind=args.llm) as platform:
+        from internal_ai.llm import DEFAULT_MODEL
         from internal_ai.serving.report import serve_report
 
-        report = serve_report(platform, apply=args.apply)
+        report = serve_report(
+            platform,
+            apply=args.apply,
+            comparison_model=args.comparison_model or DEFAULT_MODEL,
+            box_annual_usd=args.box_annual_usd,
+        )
         print(
             f"p50 {report['p50_ms']} ms  p95 {report['p95_ms']} ms  "
             f"target {report['latency_target_ms']} ms  "
             f"within_brief {str(report['within_brief']).lower()}"
         )
         print(f"cost_per_1000 {report['cost_per_1000']}")
+        displaced = report["displaced"]
+        print(
+            f"displaced_per_1000 {displaced['displaced_per_1000']} "
+            f"at {displaced['comparison_model']} over {displaced['requests']} request(s)"
+        )
+        if displaced["break_even_requests_per_year"] is None:
+            if displaced["requests"]:
+                print("break_even unknown: pass --box-annual-usd with the machine's yearly cost")
+            else:
+                print("break_even unknown: no priced serving request to divide a machine cost by")
+        else:
+            print(
+                f"break_even {displaced['break_even_requests_per_year']} request(s)/year "
+                f"to cover {displaced['box_annual_usd']:.2f} USD"
+            )
+        if displaced["unpriced_requests"]:
+            print(
+                f"unpriced {displaced['unpriced_requests']} serving event(s) carry no "
+                "token counts and are not in the figure"
+            )
         verb = "dropped" if args.apply else "would drop"
         print(f"{verb} {report['past_retention']} serving event(s) older than the brief timeline")
+    return 0
+
+
+def cmd_serve_capacity(args: argparse.Namespace) -> int:
+    """Users the box holds at a target speed, and what the idle share could sell."""
+    with Platform.create(root=args.root, llm_kind=args.llm) as platform:
+        from internal_ai.serving.capacity import capacity_plan
+        from internal_ai.serving.report import kept_events
+
+        try:
+            plan = capacity_plan(
+                kept_events(platform),
+                target_tok_s=args.target_tok_s,
+                sell_share=args.sell_share,
+                box_annual_usd=args.box_annual_usd,
+                price_per_million_usd=args.price_per_million,
+                override_tok_s=args.measured_tok_s,
+            )
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        measured = plan.measured
+        print(
+            f"measured {measured.output_tokens_per_second:.1f} tok/s output over "
+            f"{measured.requests} serving event(s) from {measured.source}"
+        )
+        print(
+            f"tokens_per_request {measured.tokens_per_request:.1f}  "
+            f"whole_request {measured.tokens_per_second:.1f} tok/s"
+        )
+        print(f"users_at_target {plan.users_at_target} at {plan.target_tok_s:g} tok/s each")
+        for row in plan.levels():
+            mark = "ok" if row["meets_target"] else "below target"
+            print(f"  {row['users']} user(s) {row['per_user_tok_s']:.1f} tok/s {mark}")
+        print(
+            f"sell_share {plan.sell_share:g}  internal_share {plan.internal_share:g}"
+            "  (the company's work keeps the box first)"
+        )
+        sold = plan.sold_tokens_per_year
+        if sold is not None:
+            print(f"sold_tokens_per_year {round(sold)}")
+        revenue = plan.revenue_per_year_usd
+        if revenue is not None:
+            print(f"revenue_per_year {revenue:.2f} USD")
+            print(f"covers_machine {str(plan.covers_machine).lower()}")
+        break_even = plan.break_even_price_per_million_usd
+        if break_even is not None:
+            print(
+                f"break_even {break_even:.4f} USD per million sold tokens "
+                f"to cover {plan.box_annual_usd:.2f} USD"
+            )
+        for reason in plan.unknowns():
+            print(f"unknown: {reason}")
     return 0
 
 
@@ -1432,8 +1511,51 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--ssl-keyfile", default=None)
     serve.set_defaults(func=cmd_serve)
     serve_sub = serve.add_subparsers(dest="serve_command")
+    serve_capacity = serve_sub.add_parser(
+        "capacity", help="users at a target speed, and what the idle share could sell"
+    )
+    serve_capacity.add_argument(
+        "--target-tok-s",
+        type=float,
+        default=20.0,
+        help="speed one user must see, in output tokens per second",
+    )
+    serve_capacity.add_argument(
+        "--sell-share",
+        type=float,
+        default=0.0,
+        help="share of the box's hours sold, 0 to 1; the company keeps the rest",
+    )
+    serve_capacity.add_argument(
+        "--price-per-million",
+        type=float,
+        default=0.0,
+        help="what you charge per million tokens sold",
+    )
+    serve_capacity.add_argument(
+        "--box-annual-usd",
+        type=float,
+        default=0.0,
+        help="yearly cost of the machine, for the break-even price",
+    )
+    serve_capacity.add_argument(
+        "--measured-tok-s",
+        type=float,
+        default=0.0,
+        help="replace the measured speed, for a run made on another box",
+    )
+    serve_capacity.set_defaults(func=cmd_serve_capacity)
     serve_report = serve_sub.add_parser("report", help="p50, p95 and cost from serving.request")
     serve_report.add_argument("--apply", action="store_true")
+    serve_report.add_argument(
+        "--comparison-model", default="", help="model whose published price the work is priced at"
+    )
+    serve_report.add_argument(
+        "--box-annual-usd",
+        type=float,
+        default=0.0,
+        help="yearly cost of the machine, for the break-even volume",
+    )
     serve_report.set_defaults(func=cmd_serve_report)
 
     console = sub.add_parser("console", help="browser console accounts and personal tokens")

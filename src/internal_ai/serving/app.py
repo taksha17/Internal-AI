@@ -394,6 +394,22 @@ def create_serving_app(
     def count_tokens(counter: Any | None, text: str) -> int:
         return len(text.split()) if counter is None else len(counter.encode(text).ids)
 
+    def token_usage(model: ModelVersion, result: Any) -> dict[str, int]:
+        """The tokens this answer read and wrote, on the audit row.
+
+        The displaced-cost report prices these counts, so the row has to carry
+        them: the text is scrubbed out of a trace and never kept, and a savings
+        figure recomputed from a guess would not be evidence.
+        """
+        counter = token_counter(model)
+        prompt_tokens = getattr(result, "prompt_tokens", None)
+        if prompt_tokens is None:
+            prompt_tokens = count_tokens(counter, result.prompt)
+        return {
+            "prompt_tokens": prompt_tokens,
+            "completion_tokens": count_tokens(counter, result.text),
+        }
+
     def embedder_for(model_path: str) -> TorchEmbedder:
         embedders: dict[str, TorchEmbedder] = app.state.embedders
         if model_path not in embedders:
@@ -607,6 +623,7 @@ def create_serving_app(
                 "guardrail_violations": guardrail_violations,
                 "extraction_suspect": extraction_finding["suspect"],
                 "extraction_similar": extraction_finding["similar"],
+                **token_usage(model, result),
             }
             citations = [{"path": item.path, "line": item.line} for item in request.hits]
             if policy == GUARDRAIL_REFUSE and guardrail_violations:
@@ -849,6 +866,7 @@ def create_serving_app(
                 "model_id": model.id,
                 "stream_outcome": outcome,
                 "completed": outcome == "completed",
+                **token_usage(model, result),
             }
 
         if policy == GUARDRAIL_REFUSE and violations:
@@ -911,11 +929,8 @@ def create_serving_app(
                 latency_ms=latency,
                 failure="" if result.passed else FAILURE_CITATION,
             )
+            usage = token_usage(model, result)
             counter = token_counter(model)
-            prompt_words = getattr(result, "prompt_tokens", None)
-            if prompt_words is None:
-                prompt_words = count_tokens(counter, result.prompt)
-            answer_words = count_tokens(counter, result.text)
             return {
                 **completion,
                 "choices": [
@@ -926,9 +941,9 @@ def create_serving_app(
                     }
                 ],
                 "usage": {
-                    "prompt_tokens": prompt_words,
-                    "completion_tokens": answer_words,
-                    "total_tokens": prompt_words + answer_words,
+                    "prompt_tokens": usage["prompt_tokens"],
+                    "completion_tokens": usage["completion_tokens"],
+                    "total_tokens": usage["prompt_tokens"] + usage["completion_tokens"],
                 },
                 "usage_note": (
                     "counts from the tokenizer shipped beside the model"

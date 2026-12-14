@@ -17,6 +17,8 @@ from internal_ai.brief import load
 from internal_ai.context import Platform
 from internal_ai.domain import AuditEvent
 from internal_ai.ids import now_iso
+from internal_ai.llm import DEFAULT_MODEL
+from internal_ai.serving.cost_displacement import displaced_totals
 
 _SPAN = re.compile(r"(\d+)\s*(day|week|month)s?", re.IGNORECASE)
 _UNITS = {"day": 1, "week": 7, "month": 30}
@@ -38,7 +40,8 @@ def _percentile(values: list[float], fraction: float) -> float:
     return ordered[index]
 
 
-def _kept(platform: Platform) -> list[AuditEvent]:
+def kept_events(platform: Platform) -> list[AuditEvent]:
+    """The serving rows past the recorded cutoff, shared by the report and capacity."""
     cutoff = platform.store.kv_get(RETENTION_KEY, "") or ""
     events = platform.store.list_audit(action="serving.request", limit=100_000, descending=False)
     if not cutoff:
@@ -46,10 +49,21 @@ def _kept(platform: Platform) -> list[AuditEvent]:
     return [event for event in events if event.created_at >= cutoff]
 
 
-def serve_report(platform: Platform, apply: bool = False) -> dict[str, Any]:
-    """p50, p95, cost per 1,000 requests, and how many rows sit past retention."""
+def serve_report(
+    platform: Platform,
+    apply: bool = False,
+    comparison_model: str = DEFAULT_MODEL,
+    box_annual_usd: float = 0.0,
+) -> dict[str, Any]:
+    """p50, p95, cost per 1,000 requests, and how many rows sit past retention.
+
+    Local generation costs nothing per call, so ``cost_per_1000`` is honestly
+    zero and says nothing about value. ``displaced`` prices the tokens that
+    were actually served at a lab's published rate, which is the number a buyer
+    compares with the bill they already pay.
+    """
     brief = load(platform.store)
-    events = _kept(platform)
+    events = kept_events(platform)
     latencies = [float(event.details.get("latency_ms") or 0) for event in events]
     costs = [float(event.cost_usd) for event in events]
     days = retention_days(brief.timeline)
@@ -73,6 +87,7 @@ def serve_report(platform: Platform, apply: bool = False) -> dict[str, Any]:
         costs = [float(event.cost_usd) for event in events]
     mean_cost = sum(costs) / len(costs) if costs else 0.0
     p95 = _percentile(latencies, 0.95)
+    displaced = displaced_totals(events, comparison_model, box_annual_usd)
     return {
         "requests": len(events),
         "p50_ms": round(_percentile(latencies, 0.50), 3),
@@ -80,6 +95,7 @@ def serve_report(platform: Platform, apply: bool = False) -> dict[str, Any]:
         "latency_target_ms": brief.latency_ms,
         "within_brief": bool(brief.latency_ms) and p95 <= brief.latency_ms,
         "cost_per_1000": round(1000 * mean_cost, 6),
+        "displaced": displaced.as_dict(),
         "past_retention": 0 if apply else len(past),
         "applied": apply,
         "reported_at": now_iso(),

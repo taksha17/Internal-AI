@@ -92,6 +92,107 @@ class BudgetScope(StrEnum):
     WEEKLY = "weekly"
 
 
+class CaseKind(StrEnum):
+    """What the client bought, and the dimension the clock is read on."""
+
+    CLAIM = "claim"
+    RETURN = "return"
+    MATTER = "matter"
+    STUDY = "study"
+    OTHER = "other"
+
+
+class CaseState(StrEnum):
+    """Where a unit of work stands, from arrival to the client's decision."""
+
+    RECEIVED = "received"
+    DRAFTED = "drafted"
+    IN_REVIEW = "in_review"
+    DELIVERED = "delivered"
+    ACCEPTED = "accepted"
+    REJECTED = "rejected"
+    WITHDRAWN = "withdrawn"
+
+
+@dataclass(slots=True)
+class CaseEvent:
+    """One move a case made, and who made it."""
+
+    id: str
+    case_id: str
+    from_state: str | None
+    to_state: str
+    actor: str
+    actor_kind: str
+    note: str = ""
+    created_at: str = ""
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(slots=True)
+class Case:
+    """The unit of work a client bought: a claim, a return, a matter, a study.
+
+    A task is a unit of *machine* work. This is the thing the client was billed
+    for, so it carries the clock (received to delivered), the second person who
+    signed it off, and the cost once one is attached. The title and subject
+    reference are the client's own words: they live here so a reviewer can find
+    the file, and they are the first thing redacted for a reader who may see the
+    cost but not the content.
+    """
+
+    id: str
+    kind: CaseKind
+    client: str
+    title: str
+    subject_ref: str
+    tenant: str = "default"
+    state: CaseState = CaseState.RECEIVED
+    owner: str = ""
+    reviewer: str = ""
+    sla_due_at: str = ""
+    model_id: str = ""
+    prompt_id: str = ""
+    dataset_versions: list[str] = field(default_factory=list)
+    cost_usd: float = 0.0
+    returns: int = 0
+    created_at: str = ""
+    updated_at: str = ""
+    delivered_at: str = ""
+    decided_at: str = ""
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self, redact: bool = False) -> dict[str, Any]:
+        values: dict[str, Any] = {
+            "id": self.id,
+            "kind": str(self.kind),
+            "client": self.client,
+            "title": self.title,
+            "subject_ref": self.subject_ref,
+            "tenant": self.tenant,
+            "state": str(self.state),
+            "owner": self.owner,
+            "reviewer": self.reviewer,
+            "sla_due_at": self.sla_due_at,
+            "model_id": self.model_id,
+            "prompt_id": self.prompt_id,
+            "dataset_versions": list(self.dataset_versions),
+            "cost_usd": self.cost_usd,
+            "returns": self.returns,
+            "created_at": self.created_at,
+            "updated_at": self.updated_at,
+            "delivered_at": self.delivered_at,
+            "decided_at": self.decided_at,
+            "metadata": dict(self.metadata),
+        }
+        if redact:
+            for name in ("title", "subject_ref", "model_id", "prompt_id"):
+                values[name] = ""
+            values["dataset_versions"] = []
+            values["metadata"] = {}
+        return values
+
+
 class Capability(StrEnum):
     """Least-privilege capabilities granted to agents (principle 4)."""
 

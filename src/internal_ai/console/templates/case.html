@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m with context %}
+{% block title %}{{ item.title or item.id }}{% endblock %}
+{% block crumb %}Case{% endblock %}
+{% block content %}
+{{ m.page_head(item.title or item.id, "Case " ~ item.id ~ " for " ~ item.client ~ ".") }}
+
+{% call m.data_table([("Field",), ("Value",)]) %}
+<tr><td>Kind</td><td>{{ item.kind }}</td></tr>
+<tr><td>State</td><td>{{ item.state }}</td></tr>
+<tr><td>Client</td><td>{{ item.client }}</td></tr>
+<tr><td>Client reference</td><td>{{ item.subject_ref or "—" }}{% if not item.title %} <span class="muted small">content hidden for this role</span>{% endif %}</td></tr>
+<tr><td>Owner (drafted by)</td><td>{{ item.owner }}</td></tr>
+<tr><td>Reviewer</td><td>{{ item.reviewer or "not named yet" }}</td></tr>
+<tr><td>Due at</td><td>{{ item.sla_due_at or "—" }}</td></tr>
+<tr><td>Received</td><td>{{ item.created_at | when }}</td></tr>
+<tr><td>Delivered</td><td>{{ (item.delivered_at | when) or "—" }}</td></tr>
+<tr><td>Returned for rework</td><td>{{ item.returns }}</td></tr>
+<tr><td>Cost so far</td><td>${{ "%.4f" % item.cost_usd }}</td></tr>
+{% endcall %}
+
+{% if can("assign_case_reviewer") %}
+<form method="post" action="/console/cases/{{ item.id }}/reviewer" class="stack card">
+  {{ m.csrf_field() }}
+  <h2>Name the reviewer</h2>
+  <label>Person (id or name) <input type="text" name="reviewer" value="{{ item.reviewer }}" required></label>
+  <button type="submit">Assign</button>
+  <p class="muted small">The reviewer must be on the roster, hold a role that may advance a case, and be someone other than the person who drafted it.</p>
+</form>
+{% endif %}
+
+{% if next_states %}
+<form method="post" action="/console/cases/{{ item.id }}/advance" class="stack card">
+  {{ m.csrf_field() }}
+  <h2>Move the case</h2>
+  <label>Next state <select name="target">{% for state in next_states %}<option value="{{ state }}">{{ state }}</option>{% endfor %}</select></label>
+  <label>Note <input type="text" name="note" maxlength="300" placeholder="required to accept, reject or withdraw"></label>
+  <button type="submit">Move</button>
+  <p class="muted small">A delivery needs a named reviewer who is not the drafter. Accepting, rejecting or withdrawing needs a reason.</p>
+</form>
+{% endif %}
+
+{% call m.data_table([("When",), ("From",), ("To",), ("By",), ("Note",)]) %}
+  {% for event in events %}
+  <tr>
+    <td>{{ event.created_at | when }}</td>
+    <td>{{ event.from_state or "—" }}</td>
+    <td>{{ event.to_state }}</td>
+    <td>{{ event.actor }}</td>
+    <td>{{ event.note or "—" }}</td>
+  </tr>
+  {% else %}
+  {{ m.empty_row(5, "No moves yet", "The clock started when the case arrived.", "", "") }}
+  {% endfor %}
+{% endcall %}
+{% endblock %}

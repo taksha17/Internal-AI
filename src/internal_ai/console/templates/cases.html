@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m with context %}
+{% block title %}Cases{% endblock %}
+{% block crumb %}Cases{% endblock %}
+{% block content %}
+{{ m.page_head("Units of work", "What a client bought, with the clock that started when it arrived and the second person who signs it off. A case points at the client's reference; the record itself never leaves their system.") }}
+
+{% if metrics %}
+<div class="card">
+  <h2>Last {{ metrics.window_days }} days</h2>
+  {% call m.data_table([("Number",), ("Value", true)]) %}
+  <tr><td>Opened</td><td class="num">{{ metrics.opened }}</td></tr>
+  <tr><td>Delivered</td><td class="num">{{ metrics.delivered }}</td></tr>
+  <tr><td>Accepted on the first review</td><td class="num">{{ metrics.first_pass }}{% if metrics.accepted %} <span class="muted small">of {{ metrics.accepted }}</span>{% endif %}</td></tr>
+  <tr><td>Throughput per day</td><td class="num">{{ metrics.throughput_per_day }}</td></tr>
+  <tr><td>Cycle time p50 / p95</td><td class="num">{% if metrics.delivered %}{{ metrics.cycle_hours.p50 }}h / {{ metrics.cycle_hours.p95 }}h{% else %}<span class="muted small">nothing delivered yet</span>{% endif %}</td></tr>
+  <tr><td>In hand</td><td class="num">{{ metrics.queue }}</td></tr>
+  <tr><td>Past its due date</td><td class="num">{{ metrics.overdue }}</td></tr>
+  {% endcall %}
+  {% if metrics.by_kind %}
+  {% call m.data_table([("Kind",), ("Delivered", true), ("p50", true)]) %}
+  {% for row in metrics.by_kind %}
+  <tr><td>{{ row.kind }}</td><td class="num">{{ row.delivered }}</td><td class="num">{{ row.p50_hours }}h</td></tr>
+  {% endfor %}
+  {% endcall %}
+  {% endif %}
+</div>
+{% endif %}
+
+{% if can("open_case") %}
+<form method="post" action="/console/cases" class="stack card" id="open-case">
+  {{ m.csrf_field() }}
+  <h2>Take a unit of work in</h2>
+  <label>Kind <select name="kind">{% for kind in kinds %}<option value="{{ kind }}">{{ kind }}</option>{% endfor %}</select></label>
+  <label>Client <input type="text" name="client" required maxlength="120"></label>
+  <label>Title the reviewer will find it by <input type="text" name="title" required maxlength="200"></label>
+  <label>Client's own reference (not the record) <input type="text" name="subject_ref" maxlength="200"></label>
+  <label>Who drafts it <input type="text" name="owner" placeholder="defaults to you"></label>
+  <label>Due at <input type="text" name="sla_due_at" placeholder="2026-12-05T17:00:00+00:00"></label>
+  <button type="submit">Open the case</button>
+  <p class="muted small">The clock starts now. A case is delivered only after a review by someone other than the person who drafted it.</p>
+</form>
+{% endif %}
+
+<form method="get" action="/console/cases" class="inline-form">
+  <label>State <select name="state"><option value="">any</option>{% for state in states %}<option value="{{ state }}"{{ ' selected' if state == selected_state else '' }}>{{ state }}</option>{% endfor %}</select></label>
+  <button type="submit">Filter</button>
+</form>
+
+{% call m.data_table([("Case",), ("Client",), ("Kind",), ("State",), ("Owner",), ("Due",)]) %}
+  {% for item in items %}
+  <tr>
+    <td class="row-title"><a href="/console/cases/{{ item.id }}">{{ item.title or item.id }}</a><br><span class="row-sub">{{ item.id }}{% if not item.title %} content hidden for this role{% endif %}</span></td>
+    <td>{{ item.client }}</td>
+    <td>{{ item.kind }}</td>
+    <td>{{ item.state }}</td>
+    <td>{{ item.owner }}</td>
+    <td>{{ item.sla_due_at or "—" }}</td>
+  </tr>
+  {% else %}
+  {{ m.empty_row(6, "No cases yet", "A case is one thing a client bought: a claim, a return, a matter, a study.", "#open-case", "Take one in") }}
+  {% endfor %}
+{% endcall %}
+{% endblock %}

@@ -299,7 +299,20 @@ you only want the data and training stages.
   back and refuses a hash that moved.
 - **Serving.** Authenticated inference and permission-aware retrieval over an
   OpenAI-compatible surface (`/v1/chat/completions`, `/v1/embed`, `/v1/answer`),
-  per-user rate limits, and rollback.
+  per-user rate limits, and rollback. Token counts come from the tokenizer
+  shipped beside the model, and `serve report` prices those recorded counts at
+  a lab's published rate: the rent-versus-own figure is arithmetic on the audit
+  row, and a request with no counts is reported as unpriced rather than free.
+  `serve capacity` answers the middle way: how many people see a target speed on
+  the same box, how much of its hours is left to sell, and the price a million
+  sold tokens needs to cover the machine. The speed is measured from the served
+  rows, batching is not claimed, and a box that cannot hold one user at the
+  target claims no revenue.
+- **Units of work.** A case is the thing a client bought — a claim, a return, a
+  matter, a study — with the clock from arrival to delivery, a reviewer who is
+  not the drafter, and a reason on every client decision. `/console/cases` shows
+  cycle time, throughput, first-pass acceptance and the queue; finance reads the
+  cost without reading the client's file.
 - **Adaptation.** For companies that decide an existing open base is acceptable,
   an adapter over one pinned base, recorded on every model card by repo,
   revision and licence. Two trainers exist: a streamed rank-8 correction
@@ -381,6 +394,7 @@ Change the rule in its own file, never around it.
 | Every agent action | [`agent.py`](src/internal_ai/agent.py), [`tools.py`](src/internal_ai/tools.py) |
 | Task states | [`store.py`](src/internal_ai/store.py) (`ALLOWED_TRANSITIONS`) |
 | Spend | [`budget.py`](src/internal_ai/budget.py) |
+| What a claimed saving means | [`serving/cost_displacement.py`](src/internal_ai/serving/cost_displacement.py), [`serving/capacity.py`](src/internal_ai/serving/capacity.py), `MODEL_PRICING` in [`llm.py`](src/internal_ai/llm.py) |
 | Datasets | [`data/`](src/internal_ai/data/) |
 | Promotion | [`workflows.py`](src/internal_ai/workflows.py) |
 | Gates | [`gates.py`](src/internal_ai/gates.py), `GateType` in [`domain.py`](src/internal_ai/domain.py) |
