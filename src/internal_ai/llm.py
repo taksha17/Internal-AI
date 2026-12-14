@@ -47,11 +47,31 @@ def redact_for_external(text: str) -> tuple[str, int]:
 
 DEFAULT_MODEL = "claude-sonnet-4-5-20250929"
 
+# A lab quotes dollars per million tokens. Storing that per token is the only
+# form the call site can multiply, and dividing by the wrong million is how a
+# cap ends up a thousand times too loose.
 MODEL_PRICING: dict[str, tuple[float, float]] = {
-    "claude-sonnet-4-5-20250929": (0.003 / 1_000_000, 0.015 / 1_000_000),
-    "claude-opus-4-1-20250805": (0.015 / 1_000_000, 0.075 / 1_000_000),
-    "claude-haiku-4-5-20251001": (0.001 / 1_000_000, 0.005 / 1_000_000),
+    "claude-sonnet-4-5-20250929": (3.0 / 1_000_000, 15.0 / 1_000_000),
+    "claude-opus-4-1-20250805": (15.0 / 1_000_000, 75.0 / 1_000_000),
+    "claude-haiku-4-5-20251001": (1.0 / 1_000_000, 5.0 / 1_000_000),
 }
+
+
+def token_cost_usd(model: str, input_tokens: int, output_tokens: int) -> float:
+    """What a lab would bill for these tokens.
+
+    An unlisted model is refused rather than priced at zero: a missing price
+    would turn into free spend, and a savings figure built on it would be a
+    claim this platform cannot support.
+    """
+    prices = MODEL_PRICING.get(model)
+    if prices is None:
+        raise ValueError(
+            f"no published price for {model!r}; add it to MODEL_PRICING "
+            "before pricing work against it"
+        )
+    in_price, out_price = prices
+    return input_tokens * in_price + output_tokens * out_price
 
 
 @dataclass(slots=True)
@@ -160,6 +180,9 @@ class AnthropicAdapter:
             raise RuntimeError("offline mode refuses third-party model APIs")
         if not self.api_key:
             raise RuntimeError("ANTHROPIC_API_KEY is not set")
+        # Before the request leaves: a model with no published price would spend
+        # money no budget can see, so it is refused rather than billed at zero.
+        token_cost_usd(self.model, 0, 0)
         prompt, redacted_prompt = redact_for_external(prompt)
         system, redacted_system = redact_for_external(system)
         payload = {
@@ -187,14 +210,13 @@ class AnthropicAdapter:
         usage = data.get("usage", {})
         input_tokens = int(usage.get("input_tokens", 0))
         output_tokens = int(usage.get("output_tokens", 0))
-        in_price, out_price = MODEL_PRICING.get(self.model, (0.0, 0.0))
         data["redacted_spans"] = redacted_prompt + redacted_system
         return Completion(
             text=text,
             model=self.model,
             input_tokens=input_tokens,
             output_tokens=output_tokens,
-            cost_usd=input_tokens * in_price + output_tokens * out_price,
+            cost_usd=token_cost_usd(self.model, input_tokens, output_tokens),
             raw=data,
         )
 
